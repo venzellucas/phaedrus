@@ -60,6 +60,11 @@ enum Prefs {
     static var playSounds: Bool { flag("playSounds", true) }
     static var mixLanguages: Bool { flag("mixLanguages", false) }
     static var smartCleanup: Bool { flag("smartCleanup", false) }
+    /// The speech engine; one this build lacks falls back to Apple's.
+    static var engine: SpeechEngineChoice {
+        let choice = SpeechEngineChoice(rawValue: d.string(forKey: "engine") ?? "") ?? .apple
+        return SpeechEngineChoice.available.contains(choice) ? choice : .apple
+    }
     static var cleanupStyle: CleanupStyle { CleanupStyle(rawValue: d.string(forKey: "cleanupStyle") ?? "") ?? .conservative }
     static func sound(_ name: String) { if playSounds { NSSound(named: name)?.play() } }
 }
@@ -149,7 +154,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     /// The text of the session's earlier segments (dictation paused and resumed).
     private var sessionText = ""
 
-    init(engineFactory: @escaping @Sendable () -> any DictationRecognizing = { DictationEngine() },
+    init(engineFactory: @escaping @Sendable () -> any DictationRecognizing = { Prefs.engine.makeEngine() },
          cleanup: @escaping @Sendable (String, [String], CleanupPlan?, CleanupStyle, CleanupEvidence) async -> String = SmartCleanup.process) {
         makeEngine = engineFactory
         cleanTranscript = cleanup

@@ -116,6 +116,7 @@ final class SettingsModel: ObservableObject {
     @Published var mixLanguages: Bool { didSet { d.set(mixLanguages, forKey: "mixLanguages") } }
     @Published var smartCleanup: Bool { didSet { d.set(smartCleanup, forKey: "smartCleanup") } }
     @Published var cleanupStyle: CleanupStyle { didSet { d.set(cleanupStyle.rawValue, forKey: "cleanupStyle") } }
+    @Published var engine: SpeechEngineChoice { didSet { d.set(engine.rawValue, forKey: "engine") } }
     @Published var cleanupUnavailable: String? = "Checking Apple Intelligence…"
     @Published var showingCleanupAvailability = false
 
@@ -136,6 +137,7 @@ final class SettingsModel: ObservableObject {
         mixLanguages = Prefs.mixLanguages
         smartCleanup = Prefs.smartCleanup
         cleanupStyle = Prefs.cleanupStyle
+        engine = Prefs.engine
     }
 
     func refresh() {
@@ -442,6 +444,19 @@ struct SettingsView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(height: pausedDictation.isPaused ? 140 : 190)
                 SettingsNote("Choose up to three. Speech models download from Apple on first use; each extra language adds work while you speak.")
+            }
+            if SpeechEngineChoice.available.count > 1 {
+                SettingsCard(title: "Speech engine", symbol: "waveform") {
+                    Picker("Speech engine", selection: $m.engine) {
+                        ForEach(SpeechEngineChoice.available, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    SettingsNote(m.engine.detail)
+                    if m.engine.isLocalModel {
+                        SettingsNote("Downloads on the first dictation and stays on this Mac. Your languages above label the text for Smart cleanup; the model itself follows what you say.")
+                    }
+                }
             }
             SettingsCard(title: "One thought, more than one language", symbol: "bubble.left.and.bubble.right") {
                 SettingsToggle(title: "Mix languages in one dictation", isOn: $m.mixLanguages)
