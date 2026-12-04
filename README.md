@@ -17,6 +17,7 @@ Socrates never wrote anything down; he talked. Phaedrus lets you talk and still 
 ## Features
 
 - **On-device.** Uses Apple's `SpeechAnalyzer` / `SpeechTranscriber` (macOS 26). No cloud service, no API key, no subscription. Your audio never leaves the Mac.
+- **Choice of speech engine.** Apple's built-in recognizer (live, per language) or *Fluid Speech Pro*, an open Parakeet model that runs on the Neural Engine and transcribes the whole dictation when you stop. Both run on the Mac.
 - **Optional language detection.** Starts with English (US). Select up to three languages in settings to listen in all of them and keep the transcript that fits best.
 - **Experimental language mixing.** Optionally combine words from the selected languages in one dictation, without translating them. This runs on-device and is off by default.
 - **Optional Smart cleanup.** Apple Intelligence chooses recognized alternatives using sentence context. Natural removes spoken repetitions and fillers; Written also corrects grammar, spelling, and likely recognition mistakes; Contextual compares what every language's recognizer heard to fix misheard words. Runs on-device, with a time limit and automatic fallback. Off by default.
@@ -31,7 +32,7 @@ Socrates never wrote anything down; he talked. Phaedrus lets you talk and still 
 
 - macOS 26 (Tahoe) or later; the published app is built for Apple silicon.
 - Smart cleanup optionally requires a compatible Mac with Apple Intelligence enabled.
-- Building from source requires Xcode Command Line Tools with the macOS 26 SDK or later.
+- Building from source requires Xcode 26 or later (Swift package build, Foundation Models macros).
 
 ## Install
 
@@ -50,7 +51,7 @@ in System Settings → Privacy & Security. Managed Macs may restrict this option
 
 ### Build from source
 
-Install the Command Line Tools with `xcode-select --install`, then:
+Install Xcode 26 or later, then:
 
 ```sh
 git clone https://github.com/venzellucas/phaedrus.git
@@ -260,6 +261,9 @@ continues to work without Apple Intelligence.
 - Audio is processed on the Mac by Apple's speech framework. Speech models are downloaded
   from Apple. Optional Smart cleanup uses Apple Intelligence's system-managed local model;
   this app never sends audio or transcripts to a cloud model.
+- With the *Fluid Speech Pro* engine, the model (~650 MB) is downloaded once from
+  `models.fluidvoice.com`, checked against a pinned SHA-256, and stored in
+  `~/Library/Application Support/Phaedrus/Models`. Audio still never leaves the Mac.
 - Transcripts are not stored or logged. The debug log (below) records lengths, timings,
   review style, and whether cleanup changed the text; it never includes the text itself.
 - The clipboard copy is marked for this Mac only, so Universal Clipboard does not send it to
@@ -318,3 +322,10 @@ for build instructions, manual checks, and what to include in a report.
 ## License
 
 [MIT](LICENSE)
+
+The optional *Fluid Speech Pro* model is not part of this repository. It is NVIDIA
+[Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) fine-tuned by the
+[FluidVoice](https://github.com/altic-dev/FluidVoice) project, with the decoder and joint of
+Moondream's Parakeet Ultra, and is licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Phaedrus runs it with FluidVoice's
+fork of [FluidAudio](https://github.com/altic-dev/FluidAudio) (Apache 2.0).

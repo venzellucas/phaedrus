@@ -91,7 +91,7 @@ final class DictationEngine: DictationRecognizing, @unchecked Sendable {
     private var _lastText = Date()
     private var _lastVoice = Date()
     private var _heardSomething = false
-    private var noiseFloorDB: Float?
+    private var meter = VoiceMeter()
     private var _audioLevel = 0.0
     private var _lastAudioBuffer: Date?
     private var mixLanguages = false
@@ -138,7 +138,7 @@ final class DictationEngine: DictationRecognizing, @unchecked Sendable {
             self.tracks = tracks
             _lastActivity = Date(); _lastText = Date(); _lastVoice = Date()
             _heardSomething = false
-            noiseFloorDB = nil
+            meter = VoiceMeter()
             _audioLevel = 0
             _lastAudioBuffer = nil
         }
@@ -204,24 +204,11 @@ final class DictationEngine: DictationRecognizing, @unchecked Sendable {
     // MARK: voice activity (audio level vs. an adaptive noise floor)
 
     private func measureVoice(_ buf: AVAudioPCMBuffer) {
-        guard let ch = buf.floatChannelData?[0], buf.frameLength > 0 else { return }
-        let n = Int(buf.frameLength)
-        var sum: Float = 0
-        for i in 0..<n { sum += ch[i] * ch[i] }
-        let db = 10 * log10(max(sum / Float(n), 1e-10))
         lock.withLock {
-            // The floor starts at the first buffer's level, drops immediately to quieter
-            // levels, and rises slowly (~1.2 dB/s at 4096-frame buffers) to absorb steady noise.
-            var floor = noiseFloorDB ?? db
-            floor = db < floor ? db : floor + 0.1
-            noiseFloorDB = floor
+            guard let m = meter.measure(buf) else { return }
             _lastAudioBuffer = Date()
-            // Meter the microphone independently of text results. A quiet input
-            // stays calm; actual voice energy expands the ribbon smoothly.
-            let relative = max(0, (db - max(-60, floor + 3)) / 30)
-            let absolute = max(0, (db + 60) / 45) * 0.25
-            _audioLevel = Double(min(1, max(relative, absolute)))
-            if db > floor + 10 && db > -55 {
+            _audioLevel = m.level
+            if m.voice {
                 _lastVoice = Date()
                 _lastActivity = Date()
             }
