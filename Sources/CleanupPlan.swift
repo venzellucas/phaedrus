@@ -9,6 +9,8 @@ struct CleanupEvidence: Sendable {
     let draftWords: [TranscriptMerger.Word]
     /// The draft's recognizer first.
     let recognitions: [TranscriptMerger.Transcript]
+    /// The draft comes from the open model alone (no second opinions; its own confidence scale).
+    var openModel = false
     static let none = CleanupEvidence(draftWords: [], recognitions: [])
 }
 

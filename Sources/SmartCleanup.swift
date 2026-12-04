@@ -65,9 +65,10 @@ enum SmartCleanup {
             let recognitions = evidence.recognitions.isEmpty
                 ? [TranscriptMerger.Transcript(localeID: localeIDs.first ?? "", text: text, words: [])] : evidence.recognitions
             let languages = Array(Set(localeIDs + recognitions.map(\.localeID))).sorted()
+            let policy: ContextCleanup.ReviewPolicy = evidence.openModel ? .openModel : .standard
             if let text = await ContextCleanup.process(draft: text, draftWords: evidence.draftWords,
                     recognitions: recognitions, localeIDs: languages,
-                    seconds: style.timeoutSeconds - writtenReserve, generating: { prompt, language in
+                    seconds: style.timeoutSeconds - writtenReserve, policy: policy, generating: { prompt, language in
                 guard inference.enter() else { return nil }
                 defer { inference.leave() }
                 guard unavailableReason(localeIDs: languages) == nil else { return nil }
@@ -84,7 +85,7 @@ enum SmartCleanup {
                                        budget: style.timeoutSeconds - used)
             guard !Task.isCancelled, written != text else { return written }
             let report = ContextCleanup.review(written, draft: text, draftWords: evidence.draftWords,
-                                               recognitions: recognitions, fixes: [], localeIDs: languages)
+                                               recognitions: recognitions, fixes: [], localeIDs: languages, policy: policy)
             ContextCleanup.log?("contextual: Written fallback \(report.outcome), \(report.reverted) words put back")
             // Too long to align word by word: Written's own validation stands.
             if report.outcome == "too-long" { return written }
