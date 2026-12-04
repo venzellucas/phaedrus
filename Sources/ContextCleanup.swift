@@ -241,16 +241,22 @@ enum ContextCleanup {
     struct ReviewPolicy: Sendable, Equatable {
         /// Words at or above this recognition confidence are protected.
         var confidentAbove = ContextCleanup.confidentAbove
-        /// A confident word may take the model's accents when they only add or move
-        /// marks (esta → está, Tã → Tá), never when they drop one (você → voce).
+        /// A confident word with no accent may take one the model adds (esta → está,
+        /// e → é). A word that has accents keeps them: the small model also writes
+        /// wrong ones (você → vocé, né → nã).
         var acceptsAddedAccents = false
         /// Confident words may be dropped as an abandoned start: a dropped run whose
         /// words the speaker says again right next to it (que eu coloquei no… o que
         /// eu coloquei lá).
         var dropsAbandonedStarts = false
+        /// A confident word may change by a listed fix that only sounds like it. With
+        /// one recognizer nothing corroborates such a fix, and above the threshold the
+        /// open model is more reliable than the small model (tá → esté).
+        var acceptsSoundAlikeFixes = true
 
         static let standard = ReviewPolicy()
-        static let openModel = ReviewPolicy(confidentAbove: 0.95, acceptsAddedAccents: true, dropsAbandonedStarts: true)
+        static let openModel = ReviewPolicy(confidentAbove: 0.95, acceptsAddedAccents: true, dropsAbandonedStarts: true,
+                                            acceptsSoundAlikeFixes: false)
     }
 
     /// What the review did, for the debug log (numbers only, never text).
@@ -330,7 +336,7 @@ enum ContextCleanup {
         func acceptable(_ from: Range<Int>, _ to: Range<Int>) -> Bool {
             let meant = Array(proposedKeys[to])
             if corroborated(from, meant) { return true }
-            return soundsAlike(Array(sourceKeys[from]), meant) && !from.contains(where: protected)
+            return policy.acceptsSoundAlikeFixes && soundsAlike(Array(sourceKeys[from]), meant) && !from.contains(where: protected)
         }
         let listed = fixes.compactMap { fix -> ([String], [String])? in
             let heard = lexemes(fix.heard).map { fold($0.text) }, meant = lexemes(fix.meant).map { fold($0.text) }
@@ -445,9 +451,9 @@ enum ContextCleanup {
             if mi < source.count {
                 // Same word: a confident one keeps the draft's accents (both
                 // ways: é/e, você/voce); an uncertain one takes the model's. The
-                // policy may let it take accents the model only adds or moves.
+                // policy may let an unaccented one take the accents the model adds.
                 let written = proposed[mj].text, original = source[mi].text
-                let addsAccents = policy.acceptsAddedAccents && accentMarks(written) >= max(1, accentMarks(original))
+                let addsAccents = policy.acceptsAddedAccents && accentMarks(original) == 0 && accentMarks(written) > 0
                 let text = confident(mi) && !addsAccents && written != original && written.lowercased() != original.lowercased()
                     ? withInitialCase(of: written, original) : written
                 pieces.append(.keep(mj, text, draft: mi))

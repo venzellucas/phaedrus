@@ -223,13 +223,15 @@ enum ContextCleanupTests {
 
         // The open model: one recognizer that scores clear speech near 1.
         let ptOnly = ["pt_BR", "en_US"]
-        let accents = "Tã,|0.97 esta|0.97 com|0.97 o|0.97 log|0.97 aberto.|0.97"
+        let accents = "Ta,|0.97 esta|0.97 com|0.97 o|0.97 log|0.97 aberto.|0.97"
         same("standard: confident words keep the draft's accents", accents, "Tá, está com o log aberto.",
-             "Tã, esta com o log aberto.", locales: ptOnly)
-        same("open model: accents the model adds or moves are taken", accents, "Tá, está com o log aberto.",
+             "Ta, esta com o log aberto.", locales: ptOnly)
+        same("open model: accents the model adds are taken", accents, "Tá, está com o log aberto.",
              "Tá, está com o log aberto.", locales: ptOnly, policy: .openModel)
         same("open model: accents the model drops are still put back", "Você|0.97 não|0.97 sabe|0.97 disso.|0.97",
              "Voce nao sabe disso.", "Você não sabe disso.", locales: ptOnly, policy: .openModel)
+        same("open model: accents the model moves are put back", "Eu|0.97 falo|0.97 com|0.97 você,|0.97 né?|0.97",
+             "Eu falo com vocé, nã?", "Eu falo com você, né?", locales: ptOnly, policy: .openModel)
 
         let restart = "O|0.97 texto|0.97 que|0.97 eu|0.97 coloquei|0.97 na|0.97 aqui|0.97 o|0.97 que|0.97 eu|0.97 coloquei|0.97 lá|0.97 no|0.97 chat.|0.97"
         same("standard: dropping an abandoned start of confident words needs too many repairs", restart,
@@ -245,6 +247,11 @@ enum ContextCleanupTests {
              "Eu rodei a DEG hoje no Airflow.", locales: ptOnly)
         same("open model: a word below 0.95 may be fixed", dag, "Eu rodei a DAG hoje no Airflow.",
              "Eu rodei a DAG hoje no Airflow.", locales: ptOnly, policy: .openModel)
+        let soundAlike = "Não,|0.97 tá|0.97 bom,|0.97 vamos|0.97 ver.|0.97"
+        same("standard: a sound-alike listed fix may change a confident word", soundAlike, "Não, esté bom, vamos ver.",
+             "Não, esté bom, vamos ver.", fixes: [.init(heard: "tá", meant: "esté")], locales: ptOnly)
+        same("open model: a sound-alike listed fix on a confident word is put back", soundAlike, "Não, esté bom, vamos ver.",
+             "Não, tá bom, vamos ver.", fixes: [.init(heard: "tá", meant: "esté")], locales: ptOnly, policy: .openModel)
         same("open model: a word at 0.99 stays protected", dag, "Eu rodei a DEG hoje no Prefect.",
              "Eu rodei a DEG hoje no Airflow.", locales: ptOnly, policy: .openModel)
     }
