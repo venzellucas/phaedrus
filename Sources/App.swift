@@ -146,6 +146,8 @@ final class Controller: NSObject, NSApplicationDelegate {
     private var refiningSince: Date?
     private var segmentSeconds = 0.0
     private var segmentCanPause = true
+    /// The text of the session's earlier segments (dictation paused and resumed).
+    private var sessionText = ""
 
     init(engineFactory: @escaping @Sendable () -> any DictationRecognizing = { DictationEngine() },
          cleanup: @escaping @Sendable (String, [String], CleanupPlan?, CleanupStyle, CleanupEvidence) async -> String = SmartCleanup.process) {
@@ -278,11 +280,14 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         pboard.clearContents()
         pboard.setString(text, forType: .string)
-        if Prefs.copyToClipboard {
-            let general = NSPasteboard.general
-            general.prepareForNewContents(with: .currentHostOnly)   // not to other devices via Universal Clipboard
-            general.setString(text, forType: .string)
-        }
+        if Prefs.copyToClipboard { Self.copyToClipboard(text) }
+    }
+
+    /// Puts text on the general pasteboard, for this Mac only.
+    static func copyToClipboard(_ text: String) {
+        let general = NSPasteboard.general
+        general.prepareForNewContents(with: .currentHostOnly)   // not to other devices via Universal Clipboard
+        general.setString(text, forType: .string)
     }
 
     /// Terminal test mode (`--once`): one dictation, transcript to stdout, then exit.
@@ -311,6 +316,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         while Date() < deadline {
             let remaining = Prefs.maxSeconds - recordedSeconds
             guard remaining > 0 else { break }
+            sessionText = text
             let segment = runSegment(maxSeconds: remaining, elapsedBefore: recordedSeconds,
                                      serviceDeadline: deadline, hasPreviousText: !text.isEmpty)
             recordedSeconds += segmentSeconds
@@ -523,6 +529,12 @@ final class Controller: NSObject, NSApplicationDelegate {
                                     }
                                     self.resultText = out.text
                                     self.refiningSince = Date()
+                                    // Safety net: the transcript is on the clipboard before the
+                                    // cleanup runs, so a crash there doesn't lose the dictation.
+                                    // The cleaned text replaces it when the session finishes.
+                                    if Prefs.copyToClipboard {
+                                        Self.copyToClipboard(TranscriptMerger.join(self.sessionText, out.text))
+                                    }
                                     self.hud.status("Refining…")
                                     continuation.resume(returning: true)
                                 }

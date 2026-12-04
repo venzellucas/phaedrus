@@ -370,12 +370,14 @@ enum ContextCleanup {
                 for j in to { pieces.append(.keep(j, proposed[j].text, draft: nil)) }
                 return
             }
-            // Split around a listed fix inside a larger change.
-            for (heard, meant) in listed {
-                for h in from.lowerBound...(from.upperBound - heard.count) where from.count >= heard.count
-                    && Array(sourceKeys[h..<h + heard.count]) == heard {
-                    for m in to.lowerBound...(to.upperBound - meant.count) where to.count >= meant.count
-                        && Array(proposedKeys[m..<m + meant.count]) == meant
+            // Split around a listed fix inside a larger change. The size check must
+            // come before the ranges are built: `a...b` traps when b < a, and a
+            // `where` clause on the loop only runs after the range exists.
+            for (heard, meant) in listed where from.count >= heard.count && to.count >= meant.count {
+                for h in from.lowerBound...(from.upperBound - heard.count)
+                    where Array(sourceKeys[h..<h + heard.count]) == heard {
+                    for m in to.lowerBound...(to.upperBound - meant.count)
+                        where Array(proposedKeys[m..<m + meant.count]) == meant
                         && (h..<h + heard.count != from || m..<m + meant.count != to)
                         && acceptable(h..<h + heard.count, m..<m + meant.count) {
                         judge(from.lowerBound..<h, to.lowerBound..<m)

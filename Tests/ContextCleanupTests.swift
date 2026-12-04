@@ -91,6 +91,14 @@ enum ContextCleanupTests {
              "Eu vi a voce fez.", "Eu vi a ação você fez.", locales: ["pt_BR"])
         same("a dropped word before an accent restore", "Eu acho que você está certo.",
              "Eu acho voce está certo.", "Eu acho que você está certo.", locales: ["pt_BR"])
+        // A listed fix longer than the span the model changed used to build an
+        // inverted range (lower > upper) and crash the app, losing the dictation.
+        same("a listed fix longer than the changed span", "I need to deploy the branch today",
+             "I need to deploy the brunch today.", "I need to deploy the branch today.",
+             fixes: [.init(heard: "the branch today", meant: "the brunch")])
+        same("a listed meaning longer than the changed span", "I need to deploy the branch today",
+             "I need to deploy the brunch today.", "I need to deploy the branch today.",
+             fixes: [.init(heard: "branch", meant: "brunch today now")])
         // A listed fix can't flip a negation, number, name, or pronoun.
         same("negation flip via a fix is undone", "I can't approve this today", "I can approve this today.", "I can't approve this today.",
              fixes: [.init(heard: "can't", meant: "can")])
