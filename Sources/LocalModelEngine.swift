@@ -212,7 +212,7 @@ final class LocalModelEngine: DictationRecognizing, @unchecked Sendable {
             words: heard.words.map { .init(text: $0.text, start: $0.start, end: $0.end, confidence: $0.confidence) })
         let merged = TranscriptMerger.merge(primary: transcript, alternatives: [])
         let plan = smartCleanup ? CleanupPlan.make(fallback: merged, alternatives: [], localeIDs: ids) : nil
-        let evidence = smartCleanup ? CleanupEvidence(draftWords: merged.tokens.map(\.word), recognitions: [transcript]) : .none
+        let evidence = smartCleanup ? CleanupEvidence(draftWords: merged.tokens.map(\.word), recognitions: [transcript], openModel: true) : .none
         return .init(text: merged.text.isEmpty ? heard.text : merged.text, localeIDs: ids,
                      confidence: heard.confidence, cleanupPlan: plan, evidence: evidence)
     }

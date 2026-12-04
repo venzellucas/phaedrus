@@ -156,13 +156,13 @@ enum ContextCleanup {
     /// answers, or no change. `recognitions` starts with the draft's recognizer.
     /// `generating` receives the prompt and, when it should be named, the draft's language.
     static func process(draft: String, draftWords: [TranscriptMerger.Word], recognitions: [Recognition],
-                        localeIDs: [String], seconds: Double,
+                        localeIDs: [String], seconds: Double, policy: ReviewPolicy = .standard,
                         generating: @escaping @Sendable (String, String?) async throws -> Output?) async -> String? {
         guard let primary = recognitions.first else { return nil }
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(max(0, seconds)))
         let original = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        logConfidence(draftWords, recognitions)
+        logConfidence(draftWords, recognitions, policy: policy)
         // 1. Every recognition, no language named.
         // 2. Only after a rejected answer: name the draft's language, since the
         //    small model drifts into English (or translates the other way).
@@ -194,7 +194,7 @@ enum ContextCleanup {
                 plans = [([primary], primary.localeID)]
             case .output(let out?)?:
                 let report = review(out.text, draft: draft, draftWords: draftWords, recognitions: recognitions,
-                                    fixes: out.fixes, localeIDs: localeIDs)
+                                    fixes: out.fixes, localeIDs: localeIDs, policy: policy)
                 let unchanged = report.text == original
                 log?("\(tag): \(unchanged ? "unchanged" : report.outcome), fixes \(report.fixesAccepted)/\(out.fixes.count) accepted, "
                      + "\(report.reverted) words put back, \(report.droppedInsertions) additions removed")
@@ -215,7 +215,7 @@ enum ContextCleanup {
         Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
     }
 
-    private static func logConfidence(_ words: [TranscriptMerger.Word], _ recognitions: [Recognition]) {
+    private static func logConfidence(_ words: [TranscriptMerger.Word], _ recognitions: [Recognition], policy: ReviewPolicy) {
         guard let log else { return }
         var buckets = [0, 0, 0, 0]
         for w in words { buckets[w.confidence < 0.5 ? 0 : w.confidence < confidentAbove ? 1 : w.confidence < 0.95 ? 2 : 3] += 1 }
@@ -224,13 +224,34 @@ enum ContextCleanup {
                 : String(format: "%@ %.2f", r.localeID, r.words.map(\.confidence).reduce(0, +) / Double(r.words.count))
         }
         log("contextual: draft words by confidence <0.5:\(buckets[0]) <0.85:\(buckets[1]) <0.95:\(buckets[2]) >=0.95:\(buckets[3]); "
-            + "recognizers: \(means.joined(separator: ", "))")
+            + "recognizers: \(means.joined(separator: ", ")); "
+            + "protected at >=\(policy.confidentAbove): \(words.filter { $0.confidence >= policy.confidentAbove }.count)")
     }
 
     // MARK: review
 
-    /// Words at or above this recognition confidence are protected.
+    /// Words at or above this recognition confidence are protected (Apple's recognizers).
     static let confidentAbove = 0.85
+
+    /// How far the review trusts the draft's recognizer. Apple's recognizers come
+    /// with second opinions (one per language) and scores the defaults are tuned
+    /// for. The open model is a single multilingual recognizer that scores clear
+    /// speech near 1 and its misheard words below 0.9, so it protects fewer words
+    /// and lets the model fix accents and drop abandoned starts.
+    struct ReviewPolicy: Sendable, Equatable {
+        /// Words at or above this recognition confidence are protected.
+        var confidentAbove = ContextCleanup.confidentAbove
+        /// A confident word may take the model's accents when they only add or move
+        /// marks (esta → está, Tã → Tá), never when they drop one (você → voce).
+        var acceptsAddedAccents = false
+        /// Confident words may be dropped as an abandoned start: a dropped run whose
+        /// words the speaker says again right next to it (que eu coloquei no… o que
+        /// eu coloquei lá).
+        var dropsAbandonedStarts = false
+
+        static let standard = ReviewPolicy()
+        static let openModel = ReviewPolicy(confidentAbove: 0.95, acceptsAddedAccents: true, dropsAbandonedStarts: true)
+    }
 
     /// What the review did, for the debug log (numbers only, never text).
     struct ReviewReport: Sendable {
@@ -242,9 +263,10 @@ enum ContextCleanup {
     }
 
     static func reviewed(_ proposal: String, draft: String, draftWords: [TranscriptMerger.Word],
-                         recognitions: [Recognition], fixes: [Fix], localeIDs: [String]) -> String? {
+                         recognitions: [Recognition], fixes: [Fix], localeIDs: [String],
+                         policy: ReviewPolicy = .standard) -> String? {
         review(proposal, draft: draft, draftWords: draftWords, recognitions: recognitions,
-               fixes: fixes, localeIDs: localeIDs).text
+               fixes: fixes, localeIDs: localeIDs, policy: policy).text
     }
 
     /// The model's answer is aligned with the draft word by word and rebuilt in
@@ -254,14 +276,15 @@ enum ContextCleanup {
     ///   cant/can't), or by a fix the model listed that another recognizer heard at
     ///   the same moment, or that sounds alike and doesn't touch a name, number, or
     ///   pronoun (agreement fixes such as vai → vão must be listed too);
-    /// - confident words may be dropped only as hesitations, set-off fillers, or a
-    ///   repeat whose other copy stays;
+    /// - confident words may be dropped only as hesitations, set-off fillers, a
+    ///   repeat whose other copy stays, or (when the policy allows) an abandoned start;
     /// - an added word must be a grammar word or part of an accepted fix;
     /// - everything else is put back from the draft, and so are dropped accents.
     /// The result must keep the draft's negations, numbers, speaker, technical
     /// identifiers and questions, and must not need too many repairs.
     static func review(_ proposal: String, draft: String, draftWords: [TranscriptMerger.Word],
-                       recognitions: [Recognition], fixes: [Fix], localeIDs: [String]) -> ReviewReport {
+                       recognitions: [Recognition], fixes: [Fix], localeIDs: [String],
+                       policy: ReviewPolicy = .standard) -> ReviewReport {
         var report = ReviewReport()
         func rejected(_ why: String) -> ReviewReport { report.text = nil; report.outcome = why; return report }
         let output = proposal.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -273,7 +296,7 @@ enum ContextCleanup {
         // Confidence and timing per draft word, when the recognizer's words line up.
         let timed = draftWords.flatMap { word in lexemes(word.text).map { (fold($0.text), word) } }
         let aligned = timed.map(\.0) == sourceKeys
-        func confident(_ i: Int) -> Bool { !aligned || timed[i].1.confidence >= confidentAbove }
+        func confident(_ i: Int) -> Bool { !aligned || timed[i].1.confidence >= policy.confidentAbove }
 
         let draftGaps = gaps(draft, source), outputGaps = gaps(output, proposed)
         func sentenceStart(_ i: Int) -> Bool { i == 0 || draftGaps[i].contains(where: { ".!?\n".contains($0) }) }
@@ -329,6 +352,24 @@ enum ContextCleanup {
             return (max(0, i - 3)..<i).contains { sourceKeys[$0] == sourceKeys[i] && kept.contains($0) }
                 || (i + 1..<min(source.count, i + 4)).contains { sourceKeys[$0] == sourceKeys[i] }
         }
+        // An abandoned start: a dropped run of 2...8 words that shares at least two
+        // consecutive words, and half its length, with words the model kept right
+        // next to it, i.e. the speaker said it again. Either copy may be the
+        // dropped one, depending on how the answer aligned.
+        func abandonedStart(_ run: Range<Int>) -> Bool {
+            guard policy.dropsAbandonedStarts, (2...8).contains(run.count) else { return false }
+            let near = max(0, run.lowerBound - run.count - 3)..<min(source.count, run.upperBound + run.count + 3)
+            var longest = 0
+            for k in near where !run.contains(k) && kept.contains(k) {
+                for r in run {
+                    var n = 0
+                    while r + n < run.upperBound, k + n < near.upperBound, !run.contains(k + n), kept.contains(k + n),
+                          sourceKeys[r + n] == sourceKeys[k + n] { n += 1 }
+                    longest = max(longest, n)
+                }
+            }
+            return longest >= max(2, (run.count + 1) / 2)
+        }
         func substitutable(_ from: Range<Int>, _ to: Range<Int>) -> Bool {
             let before = source[from].map(\.text).joined(separator: " "), after = proposed[to].map(\.text).joined(separator: " ")
             if WrittenCleanup.expansionKeys(before) == WrittenCleanup.expansionKeys(after) { return true }
@@ -358,6 +399,7 @@ enum ContextCleanup {
                 return
             }
             if to.isEmpty {
+                if abandonedStart(from) { return }
                 var run: [Int] = []
                 func flush() { if let f = run.first { pieces.append(.restore(f..<run.last! + 1, before: to.upperBound)) }; run = [] }
                 for i in from {
@@ -402,9 +444,11 @@ enum ContextCleanup {
             judge(i..<mi, j..<mj)
             if mi < source.count {
                 // Same word: a confident one keeps the draft's accents (both
-                // ways: é/e, você/voce); an uncertain one takes the model's.
+                // ways: é/e, você/voce); an uncertain one takes the model's. The
+                // policy may let it take accents the model only adds or moves.
                 let written = proposed[mj].text, original = source[mi].text
-                let text = confident(mi) && written != original && written.lowercased() != original.lowercased()
+                let addsAccents = policy.acceptsAddedAccents && accentMarks(written) >= max(1, accentMarks(original))
+                let text = confident(mi) && !addsAccents && written != original && written.lowercased() != original.lowercased()
                     ? withInitialCase(of: written, original) : written
                 pieces.append(.keep(mj, text, draft: mi))
             }
@@ -534,6 +578,9 @@ enum ContextCleanup {
     private static func fold(_ word: String) -> String {
         word.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
             .replacingOccurrences(of: "’", with: "'")
+    }
+    private static func accentMarks(_ word: String) -> Int {
+        word.decomposedStringWithCanonicalMapping.unicodeScalars.filter { (0x300...0x36F).contains($0.value) }.count
     }
     private static func hasDiacritics(_ word: String) -> Bool {
         word.decomposedStringWithCanonicalMapping.unicodeScalars.contains { (0x300...0x36F).contains($0.value) }
